@@ -6,7 +6,7 @@ version = "0.1.0"
 #
 # description = ""
 licences = ["MIT"]
-# repository = { type = "github", user = "", repo = "" }
+repository = { type = "github", user = "gleam-foundry", repo = "rowrea" }
 # links = [{ title = "Website", href = "" }]
 #
 # For a full reference of all the available options, you can have a look at
