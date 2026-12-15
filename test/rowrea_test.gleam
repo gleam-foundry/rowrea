@@ -1,8 +1,7 @@
-import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
 import gleam/option.{type Option, None, Some}
+import gleam/string
 import gleeunit
-import rowrea.{ColumnError}
+import rowrea.{ColumnError, Int, Null, Text}
 
 pub fn main() -> Nil {
   gleeunit.main()
@@ -20,11 +19,6 @@ fn chapter() -> rowrea.Reader(Chapter) {
   rowrea.done(Chapter(id:, title:, note:, draft:))
 }
 
-/// A row as a driver returns it: a tuple on Erlang, an array on JavaScript.
-fn row(values: List(Dynamic)) -> Dynamic {
-  dynamic.array(values)
-}
-
 pub fn columns_follow_the_steps_test() {
   assert rowrea.columns(chapter()) == ["id", "title", "note", "draft"]
   assert rowrea.column_list(chapter()) == "id, title, note, draft"
@@ -33,54 +27,42 @@ pub fn columns_follow_the_steps_test() {
 }
 
 pub fn reads_a_row_test() {
-  let data =
-    row([
-      dynamic.int(7),
-      dynamic.string("Sea & Sky"),
-      dynamic.string("check dates"),
-      dynamic.int(1),
-    ])
-  assert rowrea.read(data, chapter())
+  let row = [Int(7), Text("Sea & Sky"), Text("check dates"), Int(1)]
+  assert rowrea.read(row, chapter())
     == Ok(Chapter(7, "Sea & Sky", Some("check dates"), True))
 }
 
 pub fn null_becomes_none_test() {
-  let data =
-    row([dynamic.int(1), dynamic.string("A"), dynamic.nil(), dynamic.int(0)])
-  assert rowrea.read(data, chapter()) == Ok(Chapter(1, "A", None, False))
-}
-
-pub fn bool_accepts_a_real_bool_test() {
-  let data =
-    row([dynamic.int(1), dynamic.string("A"), dynamic.nil(), dynamic.bool(True)])
-  assert rowrea.read(data, chapter()) == Ok(Chapter(1, "A", None, True))
-}
-
-pub fn bool_rejects_other_numbers_test() {
-  let data =
-    row([dynamic.int(1), dynamic.string("A"), dynamic.nil(), dynamic.int(2)])
-  let assert Error([ColumnError(column: "draft", expected: "Bool", found: _)]) =
-    rowrea.read(data, chapter())
+  assert rowrea.read([Int(1), Text("A"), Null, Int(0)], chapter())
+    == Ok(Chapter(1, "A", None, False))
 }
 
 pub fn errors_name_every_bad_column_test() {
-  let data =
-    row([
-      dynamic.string("seven"),
-      dynamic.string("A"),
-      dynamic.int(5),
-      dynamic.int(0),
+  assert rowrea.read([Text("seven"), Text("A"), Int(5), Int(2)], chapter())
+    == Error([
+      ColumnError("id", "Int", "Text"),
+      ColumnError("note", "Text or NULL", "Int 5"),
+      ColumnError("draft", "Bool (0 or 1)", "Int 2"),
     ])
-  let assert Error([
-    ColumnError(column: "id", expected: "Int", found: _),
-    ColumnError(column: "note", expected: "String", found: _),
-  ]) = rowrea.read(data, chapter())
 }
 
-pub fn a_short_row_names_the_missing_column_test() {
-  let data = row([dynamic.int(1), dynamic.string("A"), dynamic.nil()])
-  let assert Error([ColumnError(column: "draft", ..)]) =
-    rowrea.read(data, chapter())
+pub fn a_row_of_the_wrong_length_is_an_error_test() {
+  assert rowrea.read([Int(1), Text("A"), Null], chapter())
+    == Error([ColumnError("", "4 values", "3 values")])
+  assert rowrea.read([Int(1), Text("A"), Null, Int(0), Int(9)], chapter())
+    == Error([ColumnError("", "4 values", "5 values")])
+}
+
+pub fn read_all_test() {
+  let rows = [
+    [Int(1), Text("A"), Null, Int(0)],
+    [Int(2), Text("B"), Text("n"), Int(1)],
+  ]
+  assert rowrea.read_all(rows, chapter())
+    == Ok([Chapter(1, "A", None, False), Chapter(2, "B", Some("n"), True)])
+  let bad = [[Int(1), Text("A"), Null, Int(0)], [Null, Text("B"), Null, Int(0)]]
+  assert rowrea.read_all(bad, chapter())
+    == Error(#(1, [ColumnError("id", "Int", "NULL")]))
 }
 
 pub type Place {
@@ -106,49 +88,52 @@ fn person() -> rowrea.Reader(Person) {
 
 pub fn include_reads_a_part_in_place_test() {
   assert rowrea.columns(person()) == ["name", "city", "country", "age"]
-  let data =
-    row([
-      dynamic.string("Ana"),
-      dynamic.string("Lima"),
-      dynamic.string("Peru"),
-      dynamic.int(40),
-    ])
-  assert rowrea.read(data, person())
+  assert rowrea.read(
+      [Text("Ana"), Text("Lima"), Text("Peru"), Int(40)],
+      person(),
+    )
     == Ok(Person("Ana", Place("Lima", "Peru"), Some(40)))
 }
 
-pub fn errors_inside_an_included_part_use_its_names_test() {
-  let data =
-    row([
-      dynamic.string("Ana"),
-      dynamic.string("Lima"),
-      dynamic.int(3),
-      dynamic.nil(),
+pub fn errors_inside_an_included_part_test() {
+  assert rowrea.read([Text("Ana"), Text("Lima"), Int(3), Text("x")], person())
+    == Error([
+      ColumnError("country", "Text", "Int 3"),
+      ColumnError("age", "Int or NULL", "Text"),
     ])
-  let assert Error([ColumnError(column: "country", ..)]) =
-    rowrea.read(data, person())
 }
 
 pub fn map_keeps_the_columns_test() {
   let titles = rowrea.map(chapter(), fn(chapter) { chapter.title })
   assert rowrea.columns(titles) == ["id", "title", "note", "draft"]
-  let data =
-    row([dynamic.int(1), dynamic.string("A"), dynamic.nil(), dynamic.int(0)])
-  assert rowrea.read(data, titles) == Ok("A")
+  assert rowrea.read([Int(1), Text("A"), Null, Int(0)], titles) == Ok("A")
 }
 
-pub fn column_takes_any_decoder_test() {
-  let tags = {
-    use tags <- rowrea.column("tags", decode.list(decode.string), zero: [])
-    rowrea.done(tags)
+pub fn float_blob_and_custom_column_test() {
+  let reader = {
+    use score <- rowrea.float("score")
+    use data <- rowrea.blob("data")
+    use words <- rowrea.column(
+      "words",
+      parse: fn(value) {
+        case value {
+          Text(text) -> Ok(string.split(text, " "))
+          _ -> Error("Text")
+        }
+      },
+      zero: [],
+    )
+    rowrea.done(#(score, data, words))
   }
-  let data = row([dynamic.list([dynamic.string("a"), dynamic.string("b")])])
-  assert rowrea.read(data, tags) == Ok(["a", "b"])
+  assert rowrea.read([Int(2), rowrea.Blob(<<1, 2>>), Text("a b")], reader)
+    == Ok(#(2.0, <<1, 2>>, ["a", "b"]))
+  assert rowrea.read([rowrea.Float(0.5), rowrea.Blob(<<>>), Text("")], reader)
+    == Ok(#(0.5, <<>>, [""]))
 }
 
-pub fn decoder_works_with_decode_run_test() {
-  let data =
-    row([dynamic.int(2), dynamic.string("B"), dynamic.nil(), dynamic.int(1)])
-  assert decode.run(data, rowrea.decoder(chapter()))
-    == Ok(Chapter(2, "B", None, True))
+pub fn describe_test() {
+  assert rowrea.describe(ColumnError("draft", "Bool (0 or 1)", "Int 2"))
+    == "Column \"draft\" should be Bool (0 or 1), but it was Int 2."
+  assert rowrea.describe(ColumnError("", "4 values", "3 values"))
+    == "The row should have 4 values, but it had 3 values."
 }

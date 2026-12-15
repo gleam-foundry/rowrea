@@ -16,27 +16,40 @@ pub fn chapter() -> rowrea.Reader(Chapter) {
 let sql = "SELECT " <> rowrea.column_list(chapter()) <> " FROM chapters"
 // SELECT id, title, note, draft FROM chapters
 
-sqlight.query(sql, on: db, with: [], expecting: rowrea.decoder(chapter()))
+rowrea.read_all(rows, chapter())
+// Ok([Chapter(..), ..])  or  Error(#(row_number, [ColumnError(..)]))
 ```
 
 - You name each column once. The same names make the `SELECT` list and
   read the row, so adding a column never shifts the others.
-- Errors name the column: `ColumnError(column: "draft", expected: "Bool", ..)`.
-- `rowrea.include` reuses the reader for a part, such as an address.
-- `rowrea.column` takes any `Decoder` for types the helpers don't cover.
-- `bool` accepts a Bool or SQLite's 0 and 1. NULL becomes `None` in the
-  `optional_*` helpers.
+- Errors name the column: `Column "draft" should be Bool (0 or 1), but it
+  was Int 2.` A row with too many or too few values is an error too.
+- `include` reuses the reader for a part, such as an address; `column`
+  takes your own parser; `map` changes the result.
+
+Rows are lists of `rowrea.Value` (`Null`, `Int`, `Float`, `Text`, `Blob`).
+Map your driver's values onto them with one small function, for example:
+
+```gleam
+fn to_rowrea(value: glust_sqlite.Value) -> rowrea.Value {
+  case value {
+    glust_sqlite.Null -> rowrea.Null
+    glust_sqlite.Int(n) -> rowrea.Int(n)
+    glust_sqlite.Float(f) -> rowrea.Float(f)
+    glust_sqlite.Text(t) -> rowrea.Text(t)
+    glust_sqlite.Blob(b) -> rowrea.Blob(b)
+  }
+}
+```
 
 One rule: read every column before you branch on a value. Rowrea learns the
 column list by running the steps once with stand-in values.
 
-Rowrea depends only on `gleam_stdlib` and is tested on Erlang and JavaScript
-with rows built in memory:
+Depends only on `gleam_stdlib`, tested on Erlang and JavaScript:
 
 ```sh
 gleam test --target erlang
 gleam test --target javascript
 ```
 
-Not yet tested against a real database driver. The toolchain versions are in
-`.tool-versions` (asdf). Licence: not chosen yet.
+The toolchain versions are in `.tool-versions` (asdf). Licence: not chosen yet.
